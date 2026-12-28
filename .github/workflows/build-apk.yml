@@ -39,6 +39,7 @@ jobs:
           mkdir -p android-app/app/src/main/java/com/ppsspp/recolor
           mkdir -p android-app/app/src/main/assets
           mkdir -p android-app/app/src/main/res/layout
+          mkdir -p android-app/gradle/wrapper
 
           cp index.html android-app/app/src/main/assets/index.html
           [ -f manifest.json ] && cp manifest.json android-app/app/src/main/assets/manifest.json || true
@@ -67,6 +68,19 @@ jobs:
           plugins {
               id 'com.android.application' version '8.5.0' apply false
           }
+          EOF
+
+          cat << 'EOF' > android-app/gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF
+
+          cat << 'EOF' > android-app/gradle/wrapper/gradle-wrapper.properties
+          distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
           EOF
 
           cat << 'EOF' > android-app/app/build.gradle
@@ -118,4 +132,100 @@ jobs:
 
           cat << 'EOF' > android-app/app/src/main/res/layout/activity_main.xml
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:orientation="vertical"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#0f172a">
+
+              <LinearLayout
+                  android:orientation="horizontal"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:padding="8dp"
+                  android:gravity="center_vertical"
+                  android:background="#1e293b">
+
+                  <Button
+                      android:id="@+id/btnPickFolder"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="Pick PSP Folder"
+                      android:textSize="12sp" />
+
+                  <Switch
+                      android:id="@+id/swAutoReplace"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:layout_marginStart="10dp"
+                      android:checked="true"
+                      android:text="Auto Replace"
+                      android:textColor="#f1f5f9"
+                      android:textSize="12sp" />
+
+                  <TextView
+                      android:id="@+id/tvFolder"
+                      android:layout_width="0dp"
+                      android:layout_height="wrap_content"
+                      android:layout_weight="1"
+                      android:layout_marginStart="8dp"
+                      android:text="Folder: Not set"
+                      android:textColor="#94a3b8"
+                      android:textSize="11sp"
+                      android:ellipsize="end"
+                      android:singleLine="true" />
+              </LinearLayout>
+
+              <WebView
+                  android:id="@+id/webView"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1" />
+          </LinearLayout>
+          EOF
+
+          cat << 'EOF' > android-app/app/src/main/java/com/ppsspp/recolor/MainActivity.java
+          package com.ppsspp.recolor;
+
+          import android.app.Activity;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.database.Cursor;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.DocumentsContract;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.Switch;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import java.io.OutputStream;
+
+          public class MainActivity extends Activity {
+              private static final int FILE_CHOOSER_REQUEST = 1001;
+              private static final int FOLDER_PICK_REQUEST = 1002;
+              private static final String PREFS = "ppsspp_tex_prefs";
+              private static final String KEY_TREE_URI = "tree_uri";
+
+              private WebView webView;
+              private TextView tvFolder;
+              private Switch swAutoReplace;
+              private ValueCallback<Uri[]> filePathCallback;
+              private Uri treeUri;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  setContentView(R.layout.activity_main);
+
+                  tvFolder = findViewById(R.id
