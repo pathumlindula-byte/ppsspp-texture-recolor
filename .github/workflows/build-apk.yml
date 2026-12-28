@@ -228,4 +228,180 @@ jobs:
                   super.onCreate(savedInstanceState);
                   setContentView(R.layout.activity_main);
 
-                  tvFolder = findViewById(R.id
+                  tvFolder = findViewById(R.id.tvFolder);
+                  swAutoReplace = findViewById(R.id.swAutoReplace);
+                  Button btnPick = findViewById(R.id.btnPickFolder);
+                  webView = findViewById(R.id.webView);
+
+                  SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+                  String savedUri = prefs.getString(KEY_TREE_URI, null);
+                  if (savedUri != null) {
+                      treeUri = Uri.parse(savedUri);
+                      tvFolder.setText("Folder: Ready");
+                  }
+
+                  btnPick.setOnClickListener(v -> {
+                      Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                              Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+                              Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                      startActivityForResult(intent, FOLDER_PICK_REQUEST);
+                  });
+
+                  WebSettings s = webView.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setAllowFileAccess(true);
+                  s.setAllowContentAccess(true);
+
+                  webView.addJavascriptInterface(new BlobBridge(), "AndroidSave");
+
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public void onPageFinished(WebView view, String url) {
+                          view.evaluateJavascript(
+                              "document.addEventListener('click', function(e) {" +
+                              "  const a = e.target.closest('a[download]');" +
+                              "  if (!a || !a.href.startsWith('blob:')) return;" +
+                              "  e.preventDefault();" +
+                              "  const name = a.download || 'texture.png';" +
+                              "  fetch(a.href).then(r => r.blob()).then(b => {" +
+                              "    const fr = new FileReader();" +
+                              "    fr.onloadend = () => window.AndroidSave.saveBase64(fr.result, name);" +
+                              "    fr.readAsDataURL(b);" +
+                              "  });" +
+                              "}, true);", null);
+                      }
+                  });
+
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                          if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                          filePathCallback = callback;
+                          Intent intent = params.createIntent();
+                          try {
+                              startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                          } catch (Exception e) {
+                              filePathCallback = null;
+                              return false;
+                          }
+                          return true;
+                      }
+                  });
+
+                  webView.loadUrl("file:///android_asset/index.html");
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  if (requestCode == FOLDER_PICK_REQUEST && resultCode == Activity.RESULT_OK && data != null) {
+                      Uri uri = data.getData();
+                      if (uri != null) {
+                          final int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                          try {
+                              getContentResolver().takePersistableUriPermission(uri, flags);
+                          } catch (Exception ignored) {}
+                          treeUri = uri;
+                          getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_TREE_URI, uri.toString()).apply();
+                          tvFolder.setText("Folder: Linked");
+                          Toast.makeText(this, "PSP/TEXTURES folder linked!", Toast.LENGTH_SHORT).show();
+                      }
+                      return;
+                  }
+
+                  if (requestCode == FILE_CHOOSER_REQUEST && filePathCallback != null) {
+                      Uri[] results = null;
+                      if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                          results = new Uri[]{ data.getData() };
+                      }
+                      filePathCallback.onReceiveValue(results);
+                      filePathCallback = null;
+                  }
+              }
+
+              private Uri findDocumentRecursive(Uri parentTreeUri, String parentDocId, String targetName) {
+                  Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parentTreeUri, parentDocId);
+                  try (Cursor c = getContentResolver().query(
+                          childrenUri,
+                          new String[]{
+                              DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                              DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                              DocumentsContract.Document.COLUMN_MIME_TYPE
+                          },
+                          null, null, null)) {
+                      if (c == null) return null;
+                      while (c.moveToNext()) {
+                          String docId = c.getString(0);
+                          String name = c.getString(1);
+                          String mime = c.getString(2);
+                          if (targetName.equals(name)) {
+                              return DocumentsContract.buildDocumentUriUsingTree(parentTreeUri, docId);
+                          }
+                          if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                              Uri found = findDocumentRecursive(parentTreeUri, docId, targetName);
+                              if (found != null) return found;
+                          }
+                      }
+                  } catch (Exception ignored) {}
+                  return null;
+              }
+
+              class BlobBridge {
+                  @JavascriptInterface
+                  public void saveBase64(String dataUrl, String filename) {
+                      try {
+                          String base64 = dataUrl.substring(dataUrl.indexOf(",") + 1);
+                          byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+
+                          if (swAutoReplace.isChecked() && treeUri != null) {
+                              String rootId = DocumentsContract.getTreeDocumentId(treeUri);
+                              Uri existing = findDocumentRecursive(treeUri, rootId, filename);
+                              if (existing != null) {
+                                  try (OutputStream out = getContentResolver().openOutputStream(existing, "wt")) {
+                                      if (out != null) {
+                                          out.write(bytes);
+                                          runOnUiThread(() -> Toast.makeText(MainActivity.this, "Auto-Replaced: " + filename, Toast.LENGTH_LONG).show());
+                                          return;
+                                      }
+                                  }
+                              }
+                          }
+
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              ContentValues values = new ContentValues();
+                              values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+                              values.put(MediaStore.Downloads.MIME_TYPE, "image/png");
+                              values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                              Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                              if (uri != null) {
+                                  try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                                      out.write(bytes);
+                                  }
+                              }
+                          }
+                          runOnUiThread(() -> Toast.makeText(MainActivity.this, "Saved to Downloads/" + filename, Toast.LENGTH_LONG).show());
+                      } catch (Exception e) {
+                          runOnUiThread(() -> Toast.makeText(MainActivity.this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Generate Gradle Wrapper & Build Debug APK
+        working-directory: android-app
+        run: |
+          gradle wrapper --gradle-version 8.7 --distribution-type bin --no-daemon
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK exists
+        run: ls -lh android-app/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PPSSPP-Auto-Replace-APK
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
